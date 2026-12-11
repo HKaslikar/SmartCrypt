@@ -1,9 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Route, Routes, useNavigate, useParams } from "react-router-dom";
+import { Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { ArrowDownRight, ArrowUpRight, ChevronDown, Search, TrendingUp, WalletCards, Star, X, User, LogOut } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, ChevronDown, Search, TrendingUp, WalletCards, Star, X, LogOut } from "lucide-react";
 import { getCoin, getHistory, getMarkets, getTrending, type TrendingCoin } from "./api";
 import type { CoinDetail, Currency, MarketCoin } from "./types";
+import { createContext, useContext } from "react";
+import { useAuth } from "./AuthContext";
+
+const RequestAuthContext = createContext<(() => void) | null>(null);
+
+function useRequestAuth() {
+  const requestAuth = useContext(RequestAuthContext);
+  if (!requestAuth) throw new Error("useRequestAuth must be used inside Layout");
+  return requestAuth;
+}
 
 function AmbientCanvas() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -99,25 +109,58 @@ const formatMoney = (value: number, currency: Currency) =>
 
 function Layout({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const watchlistActive = location.pathname === "/watchlist";
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const accountMenuRef = useRef<HTMLDivElement>(null);
   const [authOpen, setAuthOpen] = useState(false);
   const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
-  const [userName, setUserName] = useState(() => localStorage.getItem("smartcrypt-user") || "");
+  const { user, loading: authLoading, signInPending, error: authError, clearError, signInWithGoogle, signOutUser } = useAuth();
 
-  const submitAuth = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const name = String(form.get("name") || "Alex Morgan");
-    localStorage.setItem("smartcrypt-user", name);
-    setUserName(name);
-    setAuthOpen(false);
+  useEffect(() => {
+    if (!accountMenuOpen) return;
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (event.target instanceof Node && !accountMenuRef.current?.contains(event.target)) {
+        setAccountMenuOpen(false);
+      }
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setAccountMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", closeOnOutsideClick);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsideClick);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [accountMenuOpen]);
+
+  const accountLabel = user?.displayName?.trim() || user?.email?.split("@")[0] || "User";
+  const accountInitials = accountLabel
+    .split(/[\s._-]+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0])
+    .join("")
+    .toUpperCase();
+
+  const openSignIn = () => {
+    clearError();
+    setAuthMode("signin");
+    setAuthOpen(true);
   };
 
-  const signOut = () => {
-    localStorage.removeItem("smartcrypt-user");
-    setUserName("");
+  const handleGoogleSignIn = async () => {
+    try {
+      await signInWithGoogle();
+      setAuthOpen(false);
+    } catch {
+      // The provider exposes a user-facing error message.
+    }
   };
 
   return (
+    <RequestAuthContext.Provider value={openSignIn}>
     <div className="app-shell">
       <AmbientCanvas />
       <div className="ambient-grid" aria-hidden="true" />
@@ -127,11 +170,15 @@ function Layout({ children }: { children: React.ReactNode }) {
           <span>SMART<span>CRYPT</span></span>
         </button>
         <nav className="nav-links" aria-label="Primary navigation">
-          <button className="nav-link active" onClick={() => navigate("/")}>Markets</button>
-          <button className="nav-link" onClick={() => document.querySelector("#market-list")?.scrollIntoView({ behavior: "smooth" })}>Watchlist</button>
+          <button className={watchlistActive ? "nav-link" : "nav-link active"} aria-current={!watchlistActive ? "page" : undefined} onClick={() => navigate("/")}>Markets</button>
+          <button className={watchlistActive ? "nav-link active" : "nav-link"} aria-current={watchlistActive ? "page" : undefined} onClick={() => navigate("/watchlist")}>Watchlist</button>
+          <span className="nav-indicator" style={{ transform: watchlistActive ? "translateX(100%)" : "translateX(0)" }} aria-hidden="true" />
         </nav>
-        {userName ? (
-          <div className="account-menu"><button className="connect-button"><User size={17} /> {userName}</button><button className="signout-button" onClick={signOut} aria-label="Sign out"><LogOut size={15} /></button></div>
+        {authLoading ? <span className="session-loading">Loading account</span> : user ? (
+          <div className="account-menu" ref={accountMenuRef}>
+            <button className="account-avatar" aria-label="Open account menu" aria-haspopup="menu" aria-expanded={accountMenuOpen} onClick={() => setAccountMenuOpen((open) => !open)}>{accountInitials}</button>
+            {accountMenuOpen && <div className="account-dropdown" role="menu"><p>Account</p><button role="menuitem" onClick={() => { setAccountMenuOpen(false); void signOutUser(); }}><LogOut size={15} /> Log out</button></div>}
+          </div>
         ) : (
           <div className="auth-actions"><button className="signin-button" onClick={() => { setAuthMode("signin"); setAuthOpen(true); }}>Sign in</button><button className="signup-button" onClick={() => { setAuthMode("signup"); setAuthOpen(true); }}>Sign up</button></div>
         )}
@@ -145,21 +192,20 @@ function Layout({ children }: { children: React.ReactNode }) {
             <div className="auth-brand"><span className="brand-mark"><TrendingUp size={18} /></span><span>SMART<em>CRYPT</em></span></div>
             <p className="auth-kicker">{authMode === "signin" ? "WELCOME BACK" : "JOIN SMARTCRYPT"}</p>
             <h2>{authMode === "signin" ? "Sign in to your portfolio" : "Create your account"}</h2>
-            <form onSubmit={submitAuth}>
-              {authMode === "signup" && <label>Full name<input name="name" required placeholder="Alex Morgan" /></label>}
-              <label>Email address<input name="email" type="email" required placeholder="you@example.com" /></label>
-              <label>Password<input name="password" type="password" required minLength={6} placeholder="At least 6 characters" /></label>
-              <button className="auth-submit" type="submit">{authMode === "signin" ? "Sign in" : "Create account"}</button>
-            </form>
+            <p className="auth-description">Use your Google account to securely access your portfolio and synced watchlist.</p>
+            <button className="google-auth-button" onClick={() => void handleGoogleSignIn()} disabled={signInPending}><span className="google-g">G</span>{signInPending ? "Connecting to Google..." : authMode === "signin" ? "Continue with Google" : "Sign up with Google"}</button>
+            {authError && <p className="auth-error" role="alert">{authError}</p>}
             <button className="auth-switch" onClick={() => setAuthMode(authMode === "signin" ? "signup" : "signin")}>{authMode === "signin" ? "New to SmartCrypt? Create an account" : "Already registered? Sign in"}</button>
           </section>
         </div>
       )}
+      {authError && !authOpen && <div className="auth-toast" role="status">{authError}<button onClick={clearError} aria-label="Dismiss message"><X size={15} /></button></div>}
     </div>
+    </RequestAuthContext.Provider>
   );
 }
 
-function Dashboard() {
+function Dashboard({ watchlistOnly = false }: { watchlistOnly?: boolean }) {
   const [coins, setCoins] = useState<MarketCoin[]>([]);
   const [currency, setCurrency] = useState<Currency>("usd");
   const [search, setSearch] = useState("");
@@ -167,16 +213,10 @@ function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [trending, setTrending] = useState<TrendingCoin[]>([]);
-  const [watchlist, setWatchlist] = useState<string[]>(() => JSON.parse(localStorage.getItem("smartcrypt-watchlist") || "[]") as string[]);
+  const { user, watchlist, toggleWatchlist, error: authError, clearError } = useAuth();
+  const [watchlistError, setWatchlistError] = useState("");
+  const openSignIn = useRequestAuth();
   const navigate = useNavigate();
-
-  const toggleWatchlist = (id: string) => {
-    setWatchlist((current) => {
-      const next = current.includes(id) ? current.filter((coinId) => coinId !== id) : [...current, id];
-      localStorage.setItem("smartcrypt-watchlist", JSON.stringify(next));
-      return next;
-    });
-  };
 
   useEffect(() => {
     let active = true;
@@ -193,13 +233,13 @@ function Dashboard() {
   const filtered = useMemo(() => {
     const normalized = search.trim().toLowerCase();
     return coins
-      .filter((coin) => !normalized || coin.name.toLowerCase().includes(normalized) || coin.symbol.toLowerCase().includes(normalized))
+      .filter((coin) => (!watchlistOnly || watchlist.includes(coin.id)) && (!normalized || coin.name.toLowerCase().includes(normalized) || coin.symbol.toLowerCase().includes(normalized)))
       .sort((a, b) => {
         if (sort === "change") return b.price_change_percentage_24h - a.price_change_percentage_24h;
         if (sort === "market") return b.market_cap - a.market_cap;
         return a.market_cap_rank - b.market_cap_rank;
       });
-  }, [coins, search, sort]);
+  }, [coins, search, sort, watchlistOnly, watchlist]);
 
   const gainers = filtered.filter((coin) => coin.price_change_percentage_24h > 0).length;
   const marketCap = coins.reduce((sum, coin) => sum + coin.market_cap, 0);
@@ -263,7 +303,7 @@ function Dashboard() {
         <div className="panel-toolbar">
           <div>
             <p className="section-kicker">GLOBAL MARKET</p>
-            <h2>Market overview</h2>
+            <h2>{watchlistOnly ? "Your watchlist" : "Market overview"}</h2>
           </div>
           <div className="toolbar-controls">
             <label className="search-box">
@@ -288,10 +328,15 @@ function Dashboard() {
           </div>
         </div>
 
-        {error ? (
+        {(authError || watchlistError) && <div className="inline-notice" role="status">{watchlistError || authError}<button onClick={() => { setWatchlistError(""); clearError(); }} aria-label="Dismiss message"><X size={14} /></button></div>}
+        {watchlistOnly && !user ? (
+          <div className="state-card"><strong>Sign in to sync your watchlist</strong><p>Your saved coins will follow you across devices.</p><button className="signup-button" onClick={openSignIn}>Continue with Google</button></div>
+        ) : error ? (
           <div className="state-card"><strong>Market unavailable</strong><p>{error}</p></div>
         ) : loading ? (
           <div className="table-loading"><span /><span /><span /><span /><span /></div>
+        ) : watchlistOnly && filtered.length === 0 ? (
+          <div className="state-card"><strong>No saved coins yet</strong><p>Add coins with the star icon to keep them here.</p></div>
         ) : (
           <div className="market-layout">
           <div className="table-wrap">
@@ -307,7 +352,7 @@ function Dashboard() {
                     <tr key={coin.id} onClick={() => navigate(`/coin/${coin.id}`)}>
                       <td>
                         <div className="asset-cell">
-                          <button className={watchlist.includes(coin.id) ? "watchlist-star active" : "watchlist-star"} onClick={(event) => { event.stopPropagation(); toggleWatchlist(coin.id); }} aria-label={watchlist.includes(coin.id) ? "Remove from watchlist" : "Add to watchlist"}><Star size={14} /></button>
+                          <button className={watchlist.includes(coin.id) ? "watchlist-star active" : "watchlist-star"} onClick={(event) => { event.stopPropagation(); if (!user) { openSignIn(); return; } void toggleWatchlist(coin.id).catch((reason: Error) => setWatchlistError(reason.message)); }} aria-label={watchlist.includes(coin.id) ? "Remove from watchlist" : "Add to watchlist"}><Star size={14} /></button>
                           <span className="rank">{coin.market_cap_rank}</span>
                           <img src={coin.image} alt="" />
                           <div><strong>{coin.name}</strong><span>{coin.symbol.toUpperCase()}</span></div>
@@ -368,17 +413,9 @@ function CoinDetailPage() {
   const [currency, setCurrency] = useState<Currency>("usd");
   const [days, setDays] = useState(7);
   const [loading, setLoading] = useState(true);
-  const [watchlist, setWatchlist] = useState<string[]>(() => JSON.parse(localStorage.getItem("smartcrypt-watchlist") || "[]") as string[]);
+  const { user, watchlist, toggleWatchlist } = useAuth();
+  const openSignIn = useRequestAuth();
   const navigate = useNavigate();
-
-  const toggleWatchlist = () => {
-    if (!id) return;
-    setWatchlist((current) => {
-      const next = current.includes(id) ? current.filter((coinId) => coinId !== id) : [...current, id];
-      localStorage.setItem("smartcrypt-watchlist", JSON.stringify(next));
-      return next;
-    });
-  };
 
   useEffect(() => {
     if (!id) return;
@@ -403,7 +440,7 @@ function CoinDetailPage() {
       <button className="back-button" onClick={() => navigate("/")}><ArrowDownRight size={16} /> Back to markets</button>
       <section className="detail-head">
         <div className="detail-identity"><img src={coin.image.large} alt="" /><div><p>#{coin.market_cap_rank} MARKET RANK</p><h1>{coin.name} <span>{coin.symbol.toUpperCase()}</span></h1></div></div>
-        <div className="detail-controls"><button className={watchlist.includes(coin.id) ? "detail-watchlist active" : "detail-watchlist"} onClick={toggleWatchlist}><Star size={16} />{watchlist.includes(coin.id) ? "Watching" : "Watchlist"}</button><label className="select-wrap"><select value={currency} onChange={(event) => setCurrency(event.target.value as Currency)}><option value="usd">USD</option><option value="inr">INR</option></select><ChevronDown size={15} /></label></div>
+        <div className="detail-controls"><button className={watchlist.includes(coin.id) ? "detail-watchlist active" : "detail-watchlist"} onClick={() => { if (!user) { openSignIn(); return; } void toggleWatchlist(coin.id).catch(() => undefined); }}><Star size={16} />{watchlist.includes(coin.id) ? "Watching" : "Watchlist"}</button><label className="select-wrap"><select value={currency} onChange={(event) => setCurrency(event.target.value as Currency)}><option value="usd">USD</option><option value="inr">INR</option></select><ChevronDown size={15} /></label></div>
       </section>
 
       <section className="detail-grid">
@@ -437,5 +474,5 @@ function CoinDetailPage() {
 }
 
 export default function App() {
-  return <Layout><Routes><Route path="/" element={<Dashboard />} /><Route path="/coin/:id" element={<CoinDetailPage />} /></Routes></Layout>;
+  return <Layout><Routes><Route path="/" element={<Dashboard />} /><Route path="/watchlist" element={<Dashboard watchlistOnly />} /><Route path="/coin/:id" element={<CoinDetailPage />} /></Routes></Layout>;
 }

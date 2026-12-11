@@ -18,12 +18,21 @@ button { cursor: pointer; }
 .brand { border: 0; background: transparent; color: #f5f7fa; display: flex; align-items: center; gap: 9px; justify-self: start; padding: 0; font-family: 'Manrope', sans-serif; font-size: 17px; font-weight: 800; letter-spacing: 0; }
 .brand > span:last-child span { color: #58d19a; }
 .brand-mark { width: 34px; height: 34px; border: 1px solid rgba(88,209,154,.38); border-radius: 8px; display: grid; place-items: center; color: #58d19a; background: rgba(88,209,154,.07); }
-.nav-links { display: flex; align-items: center; height: 100%; }
-.nav-link { height: 100%; border: 0; background: transparent; color: #8993a3; padding: 0 18px; position: relative; }
+.nav-links { width: 220px; display: flex; align-items: center; height: 100%; position: relative; }
+.nav-link { flex: 1 1 50%; height: 100%; border: 0; background: transparent; color: #8993a3; padding: 0 10px; position: relative; z-index: 1; }
 .nav-link.active { color: #f4f7fa; }
-.nav-link.active::after { content: ''; position: absolute; height: 2px; left: 18px; right: 18px; bottom: -1px; background: #58d19a; }
+.nav-indicator { position: absolute; z-index: 2; left: 0; bottom: -1px; width: 50%; height: 2px; background: #58d19a; pointer-events: none; transition: transform 280ms cubic-bezier(.2,.8,.2,1); }
 .connect-button { justify-self: end; border: 1px solid rgba(255,255,255,.10); color: #dfe5ec; background: rgba(255,255,255,.035); height: 38px; padding: 0 13px; border-radius: 7px; display: flex; align-items: center; gap: 8px; }
-.auth-actions, .account-menu { justify-self: end; display: flex; align-items: center; gap: 7px; }
+.auth-actions { justify-self: end; display: flex; align-items: center; gap: 7px; }
+.account-menu { justify-self: end; position: relative; }
+.account-avatar { width: 40px; height: 40px; border: 1px solid rgba(88,209,154,.4); border-radius: 50%; display: grid; place-items: center; background: rgba(88,209,154,.12); color: #78e2b2; font-size: 13px; font-weight: 800; }
+.account-avatar:hover, .account-avatar[aria-expanded="true"] { background: rgba(88,209,154,.22); border-color: #58d19a; }
+.account-avatar:focus-visible, .account-dropdown button:focus-visible { outline: 2px solid #58d19a; outline-offset: 3px; }
+.account-dropdown { position: absolute; z-index: 20; top: calc(100% + 10px); right: 0; width: 176px; padding: 8px; border: 1px solid rgba(255,255,255,.1); border-radius: 8px; background: #111720; box-shadow: 0 16px 36px rgba(0,0,0,.4); animation: accountMenuIn 140ms ease-out; }
+.account-dropdown p { margin: 4px 8px 7px; color: #778395; font-size: 10px; font-weight: 800; text-transform: uppercase; }
+.account-dropdown button { width: 100%; height: 38px; padding: 0 9px; border: 0; border-radius: 5px; background: transparent; color: #e4e9ef; display: flex; align-items: center; gap: 9px; text-align: left; font-size: 13px; }
+.account-dropdown button:hover { background: rgba(255,255,255,.06); color: #ff9a8b; }
+@keyframes accountMenuIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
 .signin-button, .signup-button, .signout-button { height: 38px; border-radius: 7px; }
 .signin-button { border: 0; background: transparent; color: #cbd4df; padding: 0 10px; }
 .signup-button { border: 1px solid #58d19a; background: #58d19a; color: #08110d; font-weight: 800; padding: 0 14px; }
@@ -40,7 +49,16 @@ button { cursor: pointer; }
 .auth-modal input { height: 44px; border: 1px solid rgba(255,255,255,.09); border-radius: 7px; background: #090e15; color: #edf2f7; outline: 0; padding: 0 12px; }
 .auth-modal input:focus { border-color: rgba(88,209,154,.55); }
 .auth-submit { height: 46px; margin-top: 6px; border: 0; border-radius: 7px; background: #58d19a; color: #08110d; font-weight: 800; }
+.auth-description { margin: -8px 0 18px; color: #8e9baa; font-size: 13px; line-height: 1.6; }
+.google-auth-button { width: 100%; height: 46px; display: flex; align-items: center; justify-content: center; gap: 10px; border: 1px solid rgba(255,255,255,.14); border-radius: 7px; background: #f7f8fa; color: #202630; font-weight: 700; }
+.google-auth-button:hover:not(:disabled) { background: #fff; }
+.google-auth-button:disabled { cursor: progress; opacity: .7; }
+.google-g { color: #4285f4; font-family: Arial, sans-serif; font-size: 19px; font-weight: 800; }
+.auth-error { margin: 12px 0 0; color: #ff9587; font-size: 12px; line-height: 1.5; }
 .auth-switch { width: 100%; border: 0; background: transparent; color: #8e9baa; margin-top: 14px; font-size: 12px; }
+.session-loading { justify-self: end; color: #7e8998; font-size: 12px; }
+.auth-toast { position: fixed; z-index: 90; right: 22px; bottom: 22px; max-width: min(440px, calc(100vw - 32px)); padding: 13px 14px; display: flex; align-items: center; gap: 16px; border: 1px solid rgba(255,128,108,.25); border-radius: 7px; background: #17120f; color: #ffb0a5; box-shadow: 0 12px 36px rgba(0,0,0,.32); font-size: 12px; }
+.auth-toast button { flex: 0 0 auto; border: 0; background: transparent; color: inherit; display: grid; place-items: center; }
 
 main { width: calc(100% - 48px); max-width: 1760px; margin: 0 auto; position: relative; z-index: 2; }
 .market-summary { min-height: 156px; display: grid; grid-template-columns: 260px 1fr; align-items: center; border-bottom: 1px solid rgba(255,255,255,.09); }
