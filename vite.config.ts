@@ -3,5 +3,15 @@ import react from "@vitejs/plugin-react";
 
 export default defineConfig({
   plugins: [react()],
-  server: { port: 4173, strictPort: true },
+  server: {
+    port: 4173,
+    strictPort: true,
+    proxy: {
+      "/api/coingecko": {
+        target: "https://api.coingecko.com",
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api\/coingecko/, "/api/v3"),
+      },
+    },
+  },
 });

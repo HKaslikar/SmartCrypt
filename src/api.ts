@@ -1,6 +1,39 @@
 import type { CoinDetail, Currency, MarketCoin } from "./types";
 
-const BASE_URL = "https://api.coingecko.com/api/v3";
+const BASE_URL = import.meta.env.DEV
+  ? "/api/coingecko"
+  : "https://api.coingecko.com/api/v3";
+const responseCache = new Map<string, { expiresAt: number; value: unknown }>();
+const pendingRequests = new Map<string, Promise<unknown>>();
+
+async function getCachedJson<T>(url: string, ttlMs: number): Promise<T> {
+  const cached = responseCache.get(url);
+  if (cached && cached.expiresAt > Date.now()) return cached.value as T;
+
+  let request = pendingRequests.get(url);
+  if (!request) {
+    request = fetch(url).then(async (response) => {
+      if (!response.ok) {
+        if (response.status === 429) {
+          throw new Error(
+            "CoinGecko rate limit reached. Wait a minute, then retry.",
+          );
+        }
+        throw new Error(`CoinGecko request failed (${response.status}).`);
+      }
+      return response.json();
+    });
+    pendingRequests.set(url, request);
+  }
+
+  try {
+    const value = await request;
+    responseCache.set(url, { expiresAt: Date.now() + ttlMs, value });
+    return value as T;
+  } finally {
+    if (pendingRequests.get(url) === request) pendingRequests.delete(url);
+  }
+}
 
 const fallbackMarkets: MarketCoin[] = [
   {
@@ -111,12 +144,10 @@ const fallbackMarkets: MarketCoin[] = [
 
 export async function getMarkets(currency: Currency): Promise<MarketCoin[]> {
   try {
-    const response = await fetch(
+    return await getCachedJson<MarketCoin[]>(
       `${BASE_URL}/coins/markets?vs_currency=${currency}&order=market_cap_desc&per_page=100&page=1&sparkline=true&price_change_percentage=24h`,
-      { cache: "no-store" },
+      20_000,
     );
-    if (!response.ok) throw new Error("API unavailable");
-    return await response.json();
   } catch {
     const rate = currency === "inr" ? 83 : 1;
     return fallbackMarkets.map((coin) => ({
@@ -129,11 +160,10 @@ export async function getMarkets(currency: Currency): Promise<MarketCoin[]> {
 }
 
 export async function getCoin(id: string): Promise<CoinDetail> {
-  const response = await fetch(
+  return getCachedJson<CoinDetail>(
     `${BASE_URL}/coins/${id}?localization=false&tickers=false&community_data=false&developer_data=false`,
+    60_000,
   );
-  if (!response.ok) throw new Error("Unable to load coin details");
-  return response.json();
 }
 
 export async function getHistory(
@@ -141,11 +171,10 @@ export async function getHistory(
   days: number,
   currency: Currency,
 ): Promise<[number, number][]> {
-  const response = await fetch(
+  const data = await getCachedJson<{ prices: [number, number][] }>(
     `${BASE_URL}/coins/${id}/market_chart?vs_currency=${currency}&days=${days}`,
+    60_000,
   );
-  if (!response.ok) throw new Error("Unable to load chart data");
-  const data = await response.json();
   return data.prices;
 }
 
@@ -166,9 +195,10 @@ export interface TrendingCoin {
 
 export async function getTrending(): Promise<TrendingCoin[]> {
   try {
-    const response = await fetch(`${BASE_URL}/search/trending`);
-    if (!response.ok) throw new Error("API unavailable");
-    const data = await response.json();
+    const data = await getCachedJson<{ coins?: TrendingCoin[] }>(
+      `${BASE_URL}/search/trending`,
+      60_000,
+    );
     if (data.coins?.length) return data.coins;
   } catch {
     // Use the market fallback below when CoinGecko is unavailable.

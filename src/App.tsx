@@ -409,29 +409,78 @@ function Dashboard({ watchlistOnly = false }: { watchlistOnly?: boolean }) {
 function CoinDetailPage() {
   const { id } = useParams();
   const [coin, setCoin] = useState<CoinDetail | null>(null);
-  const [history, setHistory] = useState<{ time: string; price: number }[]>([]);
+  const [history, setHistory] = useState<{ timestamp: number; price: number }[]>([]);
   const [currency, setCurrency] = useState<Currency>("usd");
   const [days, setDays] = useState(7);
   const [loading, setLoading] = useState(true);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyError, setHistoryError] = useState("");
+  const [coinError, setCoinError] = useState("");
+  const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
   const { user, watchlist, toggleWatchlist } = useAuth();
   const openSignIn = useRequestAuth();
   const navigate = useNavigate();
 
   useEffect(() => {
+    const updateViewportWidth = () => setViewportWidth(window.innerWidth);
+    window.addEventListener("resize", updateViewportWidth);
+    return () => window.removeEventListener("resize", updateViewportWidth);
+  }, []);
+
+  useEffect(() => {
     if (!id) return;
     let active = true;
     setLoading(true);
-    Promise.all([getCoin(id), getHistory(id, days, currency)])
-      .then(([coinData, prices]) => {
-        if (!active) return;
-        setCoin(coinData);
-        setHistory(prices.map(([timestamp, price]) => ({ time: new Date(timestamp).toLocaleDateString("en-US", { month: "short", day: "numeric" }), price })));
-      })
+    setCoin(null);
+    setCoinError("");
+    getCoin(id)
+      .then((coinData) => active && setCoin(coinData))
+      .catch((reason: Error) => active && setCoinError(reason.message))
       .finally(() => active && setLoading(false));
+    return () => { active = false; };
+  }, [id]);
+
+  useEffect(() => {
+    if (!id) return;
+    let active = true;
+    setHistory([]);
+    setHistoryError("");
+    setHistoryLoading(true);
+    getHistory(id, days, currency)
+      .then((prices) => {
+        if (!active) return;
+        setHistory(prices.map(([timestamp, price]) => ({ timestamp, price })));
+      })
+      .catch((reason: Error) => {
+        if (active) setHistoryError(reason.message || "Chart data is temporarily unavailable.");
+      })
+      .finally(() => active && setHistoryLoading(false));
     return () => { active = false; };
   }, [id, days, currency]);
 
-  if (loading || !coin) return <main className="detail-loading"><div className="loader" /></main>;
+  const chartTicks = useMemo(() => {
+    if (history.length < 2) return history.map((point) => point.timestamp);
+    const tickCount = days === 1 || days === 7
+      ? 7
+      : viewportWidth < 760 ? 6 : 12;
+    const intervalCount = tickCount - 1;
+    const first = history[0].timestamp;
+    const last = history[history.length - 1].timestamp;
+    return Array.from({ length: tickCount }, (_, index) =>
+      Math.round(first + ((last - first) * index) / intervalCount),
+    );
+  }, [history, days, viewportWidth]);
+
+  const formatChartDate = (value: number) => {
+    const date = new Date(value);
+    if (days === 1) return date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+    return date.toLocaleDateString("en-US", days === 365
+      ? { month: "short", year: "2-digit" }
+      : { month: "short", day: "numeric" });
+  };
+
+  if (loading) return <main className="detail-loading"><div className="loader" /></main>;
+  if (!coin) return <main className="state-card"><strong>Unable to load this asset</strong><p>{coinError || "Coin details are temporarily unavailable."}</p><button className="signup-button" onClick={() => navigate("/")}>Back to markets</button></main>;
   const positive = coin.market_data.price_change_percentage_24h >= 0;
   const description = coin.description.en.replace(/<[^>]*>/g, "").slice(0, 360);
 
@@ -450,16 +499,24 @@ function CoinDetailPage() {
             <div className="periods">{[1, 7, 30, 365].map((period) => <button key={period} className={days === period ? "selected" : ""} onClick={() => setDays(period)}>{period === 1 ? "1D" : period === 7 ? "7D" : period === 30 ? "1M" : "1Y"}</button>)}</div>
           </div>
           <div className="main-chart">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={history}>
-                <defs><linearGradient id="priceFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#58d19a" stopOpacity={0.28} /><stop offset="100%" stopColor="#58d19a" stopOpacity={0} /></linearGradient></defs>
-                <CartesianGrid stroke="rgba(255,255,255,.055)" vertical={false} />
-                <XAxis dataKey="time" stroke="#687080" tickLine={false} axisLine={false} minTickGap={42} />
-                <YAxis domain={["auto", "auto"]} orientation="right" stroke="#687080" tickLine={false} axisLine={false} tickFormatter={(value) => formatMoney(value, currency)} width={72} />
-                <Tooltip contentStyle={{ background: "#111720", border: "1px solid #293140", borderRadius: 8 }} formatter={(value) => formatMoney(Number(value), currency)} />
-                <Area type="monotone" dataKey="price" stroke="#58d19a" strokeWidth={2.2} fill="url(#priceFill)" />
-              </AreaChart>
-            </ResponsiveContainer>
+            {historyLoading ? (
+              <div className="chart-state"><div className="loader" /><span>Loading {days === 1 ? "1 day" : days === 7 ? "7 days" : days === 30 ? "1 month" : "1 year"} of price history…</span></div>
+            ) : historyError ? (
+              <div className="chart-state chart-error">{historyError}</div>
+            ) : history.length === 0 ? (
+              <div className="chart-state">No price history available for this period.</div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={history} margin={{ top: 8, right: 10, bottom: 8, left: 0 }}>
+                  <defs><linearGradient id="priceFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#58d19a" stopOpacity={0.28} /><stop offset="100%" stopColor="#58d19a" stopOpacity={0} /></linearGradient></defs>
+                  <CartesianGrid stroke="rgba(255,255,255,.055)" vertical={false} />
+                  <XAxis dataKey="timestamp" type="number" scale="time" domain={["dataMin", "dataMax"]} ticks={chartTicks} tickFormatter={(value) => formatChartDate(Number(value))} stroke="#687080" tickLine={false} axisLine={false} minTickGap={0} interval={0} padding={{ left: 10, right: 40 }} tickMargin={10} tick={{ fontSize: viewportWidth < 760 ? 10 : 12 }} />
+                  <YAxis domain={["auto", "auto"]} orientation="right" stroke="#687080" tickLine={false} axisLine={false} tickFormatter={(value) => formatMoney(value, currency)} width={76} />
+                  <Tooltip labelFormatter={(value) => formatChartDate(Number(value))} contentStyle={{ background: "#111720", border: "1px solid #293140", borderRadius: 8 }} formatter={(value) => formatMoney(Number(value), currency)} />
+                  <Area type="monotone" dataKey="price" stroke="#58d19a" strokeWidth={2.2} fill="url(#priceFill)" isAnimationActive={false} />
+                </AreaChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </article>
 
